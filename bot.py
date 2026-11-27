@@ -35,6 +35,7 @@ LABEL = os.environ.get("ADDRESS_LABEL", "") or f"{STREET}, {HOUSE}"
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 ACCESS_CODE = os.environ.get("ACCESS_CODE", "")
 MORNING_HOUR = int(os.environ.get("MORNING_HOUR", "7"))
+REMIND_MINUTES = int(os.environ.get("REMIND_MINUTES", "30"))  # за сколько минут напоминать
 STATE_FILE = os.environ.get("STATE_FILE", "state.json")
 DRY_RUN = "--dry-run" in sys.argv or not TOKEN
 
@@ -177,6 +178,30 @@ def next_event(scheds, now):
     return f"⏳ Следующее отключение через {fmt_dur((t - now).total_seconds() / 60)} ({when})"
 
 
+def upcoming_outage(scheds, now):
+    """(начало, конец) ближайшего будущего отключения или None."""
+    base = datetime.combine(now.date(), datetime.min.time(), KYIV)
+    line = ""
+    for k in range(2):
+        d = (now.date() + timedelta(days=k)).isoformat()
+        if d not in scheds:
+            break
+        line += scheds[d]
+    j = (now.hour * 60 + now.minute) // 30 + 1
+    if j - 1 < len(line) and line[j - 1] == "1":  # света нет сейчас — пропускаем текущее отключение
+        while j < len(line) and line[j] == "1":
+            j += 1
+    while j < len(line) and line[j] != "1":
+        j += 1
+    if j >= len(line):
+        return None
+    e = j
+    while e < len(line) and line[e] == "1":
+        e += 1
+    at = lambda i: base + timedelta(minutes=30 * i)  # noqa: E731
+    return at(j), (at(e) if e < len(line) else None)
+
+
 def group_name(groups):
     return ", ".join(g.replace("GPV", "") for g in groups) or "—"
 
@@ -243,6 +268,7 @@ def load_state():
     st.setdefault("groups", [])
     st.setdefault("morning_sent", "")
     st.setdefault("fails", 0)
+    st.setdefault("reminded", [])
     return st
 
 
@@ -333,6 +359,18 @@ def main():
     if now.hour >= MORNING_HOUR and state["morning_sent"] != today and scheds:
         broadcast(state, build_message("☀️ Доброе утро! График на сегодня", scheds, groups, house, fact, now))
         state["morning_sent"] = today
+
+    # 5. Напоминание перед отключением
+    up = upcoming_outage(scheds, now) if scheds else None
+    if up:
+        start, end = up
+        left = (start - now).total_seconds() / 60
+        key = start.isoformat()
+        if 0 < left <= REMIND_MINUTES + 10 and key not in state["reminded"]:
+            till = f" до {end:%H:%M}" if end else ""
+            broadcast(state, f"🔔 Через {fmt_dur(left)} отключение света (с {start:%H:%M}{till})\n"
+                             f"🏠 {LABEL}\n🔋 Самое время зарядить телефон и пауэрбанк!")
+            state["reminded"] = (state["reminded"] + [key])[-20:]
 
     after = json.dumps(state, sort_keys=True)
     if after != before:
