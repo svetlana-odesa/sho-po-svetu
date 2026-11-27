@@ -1,0 +1,55 @@
+name: svet-bot
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: svet-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore state
+        uses: actions/cache/restore@v4
+        with:
+          path: state.json
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+
+      - name: Run bot
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          ACCESS_CODE: ${{ secrets.ACCESS_CODE }}
+          DTEK_CITY: ${{ secrets.DTEK_CITY || 'м. Одеса' }}
+          DTEK_STREET: ${{ secrets.DTEK_STREET }}
+          DTEK_HOUSE: ${{ secrets.DTEK_HOUSE }}
+          ADDRESS_LABEL: ${{ secrets.ADDRESS_LABEL }}
+          MORNING_HOUR: "7"
+        run: python3 bot.py
+
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state.json
+          key: state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Heartbeat
+        run: |
+          m=$(date +%Y-%m)
+          if [ "$(cat heartbeat.txt 2>/dev/null)" != "$m" ]; then
+            echo "$m" > heartbeat.txt
+            git config user.name "svet-bot"
+            git config user.email "svet-bot@users.noreply.github.com"
+            git add heartbeat.txt && git commit -m "heartbeat $m" && git push
+          fi
