@@ -26,6 +26,10 @@ jobs:
           key: state-${{ github.run_id }}
           restore-keys: state-
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install browser
         run: |
           pip install -q playwright==1.49.1
