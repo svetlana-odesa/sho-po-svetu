@@ -15,7 +15,7 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
 
@@ -25,6 +25,11 @@ jobs:
           path: state.json
           key: state-${{ github.run_id }}
           restore-keys: state-
+
+      - name: Install browser
+        run: |
+          pip install -q playwright==1.49.1
+          python3 -m playwright install --with-deps chromium
 
       - name: Run bot
         env:
